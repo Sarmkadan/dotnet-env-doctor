@@ -30,7 +30,8 @@ public static class ServiceCollectionExtensions
             .Validate(o => { o.Validate(); return true; });
 
         services.TryAddSingleton<IConfigSchemaLoader, JsonSchemaLoader>();
-        services.TryAddSingleton<IConfigValidator, ConfigValidator>();
+        services.TryAddSingleton<IConfigValidator>(sp =>
+            new ConfigValidator(sp.GetRequiredService<IOptions<EnvDoctorOptions>>().Value.PatternMatchTimeout));
         services.TryAddSingleton<IEnvironmentDiffer, EnvironmentDiffer>();
         services.TryAddSingleton<ISecretDetector>(sp =>
             new SecretDetector(sp.GetRequiredService<IOptions<EnvDoctorOptions>>().Value.Secrets));

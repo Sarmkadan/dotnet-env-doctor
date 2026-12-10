@@ -103,7 +103,38 @@ public sealed class ValidationOptions
 /// </summary>
 public sealed class ConfigValidator : IConfigValidator
 {
-    private readonly RegexPatternRule _patternRule = new();
+    private readonly RegexPatternRule _patternRule;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ConfigValidator"/> class with a one-second pattern match timeout.
+    /// </summary>
+    public ConfigValidator()
+        : this(new RegexPatternRule())
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ConfigValidator"/> class.
+    /// </summary>
+    /// <param name="patternRule">Evaluates the <see cref="ConfigKeySpec.Pattern"/> of each key.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="patternRule"/> is <c>null</c>.</exception>
+    public ConfigValidator(RegexPatternRule patternRule)
+    {
+        _patternRule = patternRule ?? throw new ArgumentNullException(nameof(patternRule));
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ConfigValidator"/> class with the given pattern match timeout.
+    /// </summary>
+    /// <param name="patternMatchTimeout">
+    /// Maximum time a single pattern match may take before it is reported as <see cref="FindingCodes.InvalidPattern"/>.
+    /// <see cref="System.Text.RegularExpressions.Regex.InfiniteMatchTimeout"/> disables the timeout.
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="patternMatchTimeout"/> is zero or negative.</exception>
+    public ConfigValidator(TimeSpan patternMatchTimeout)
+        : this(new RegexPatternRule(patternMatchTimeout))
+    {
+    }
 
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="schema"/> or <paramref name="snapshot"/> is <c>null</c>.</exception>

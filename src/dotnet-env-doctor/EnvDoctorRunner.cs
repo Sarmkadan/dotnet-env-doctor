@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Options;
+
 namespace DotnetEnvDoctor;
 
 /// <summary>
@@ -10,6 +12,7 @@ public sealed class EnvDoctorRunner
     private readonly IConfigValidator _validator;
     private readonly IEnvironmentDiffer _differ;
     private readonly ISecretDetector _detector;
+    private readonly IOptions<EnvDoctorOptions>? _options;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="EnvDoctorRunner"/> class with the default components.
@@ -32,11 +35,35 @@ public sealed class EnvDoctorRunner
         IConfigValidator validator,
         IEnvironmentDiffer differ,
         ISecretDetector detector)
+        : this(schemaLoader, validator, differ, detector, null)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="EnvDoctorRunner"/> class that uses the configured defaults.
+    /// </summary>
+    /// <param name="schemaLoader">Loads the schema file.</param>
+    /// <param name="validator">Validates a merged snapshot against the schema.</param>
+    /// <param name="differ">Compares two snapshots.</param>
+    /// <param name="detector">Detects secret-related issues across sources.</param>
+    /// <param name="options">
+    /// Supplies the <see cref="EnvDoctorOptions.Validation"/> used when a validation call passes no options, and the
+    /// <see cref="EnvDoctorOptions.SchemaPath"/> used by the overloads without a schema path. May be <see langword="null"/>,
+    /// in which case the built-in defaults apply and no schema path is available.
+    /// </param>
+    /// <exception cref="ArgumentNullException">Any of <paramref name="schemaLoader"/>, <paramref name="validator"/>, <paramref name="differ"/> or <paramref name="detector"/> is <see langword="null"/>.</exception>
+    public EnvDoctorRunner(
+        IConfigSchemaLoader schemaLoader,
+        IConfigValidator validator,
+        IEnvironmentDiffer differ,
+        ISecretDetector detector,
+        IOptions<EnvDoctorOptions>? options)
     {
         _schemaLoader = schemaLoader ?? throw new ArgumentNullException(nameof(schemaLoader));
         _validator = validator ?? throw new ArgumentNullException(nameof(validator));
         _differ = differ ?? throw new ArgumentNullException(nameof(differ));
         _detector = detector ?? throw new ArgumentNullException(nameof(detector));
+        _options = options;
     }
 
     /// <summary>
@@ -44,7 +71,10 @@ public sealed class EnvDoctorRunner
     /// </summary>
     /// <param name="schemaPath">Path to the schema file.</param>
     /// <param name="sources">Sources in override order (first = lowest priority, last = highest).</param>
-    /// <param name="options">Validation options; defaults are used when <see langword="null"/>.</param>
+    /// <param name="options">
+    /// Validation options. When <see langword="null"/>, the configured <see cref="EnvDoctorOptions.Validation"/> is used,
+    /// or the defaults if the runner was created without options.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The validation result for the merged configuration.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="schemaPath"/> or <paramref name="sources"/> is <see langword="null"/>.</exception>
@@ -59,11 +89,32 @@ public sealed class EnvDoctorRunner
     {
         ArgumentNullException.ThrowIfNull(schemaPath);
 
+        options ??= _options?.Value.Validation;
         var schema = await _schemaLoader.LoadAsync(schemaPath, ct);
         var snapshots = await ReadAllAsync(sources, ct);
         var merged = SnapshotMerger.Merge(snapshots);
 
         return _validator.Validate(schema, merged.Snapshot, options);
+    }
+
+    /// <summary>
+    /// Loads the schema from <see cref="EnvDoctorOptions.SchemaPath"/>, reads all sources in order, merges them and validates the result.
+    /// </summary>
+    /// <param name="sources">Sources in override order (first = lowest priority, last = highest).</param>
+    /// <param name="options">Validation options. When <see langword="null"/>, the configured <see cref="EnvDoctorOptions.Validation"/> is used.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The validation result for the merged configuration.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="sources"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="EnvDoctorOptions.SchemaPath"/> is not configured.</exception>
+    /// <exception cref="FileNotFoundException">The schema or a source file does not exist.</exception>
+    /// <exception cref="FormatException">The schema or a source file is malformed.</exception>
+    /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    public async Task<ValidationResult> ValidateAsync(
+        IReadOnlyList<IConfigSource> sources,
+        ValidationOptions? options = null,
+        CancellationToken ct = default)
+    {
+        return await ValidateAsync(ResolveSchemaPath(), sources, options, ct);
     }
 
     /// <summary>
@@ -122,6 +173,24 @@ public sealed class EnvDoctorRunner
     }
 
     /// <summary>
+    /// Loads the schema from <see cref="EnvDoctorOptions.SchemaPath"/>, reads all sources in order and scans them for secret-related issues.
+    /// </summary>
+    /// <param name="sources">Sources in override order (first = lowest priority, last = highest).</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The issues found. Secret values are never included.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="sources"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="EnvDoctorOptions.SchemaPath"/> is not configured.</exception>
+    /// <exception cref="FileNotFoundException">The schema or a source file does not exist.</exception>
+    /// <exception cref="FormatException">The schema or a source file is malformed.</exception>
+    /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    public async Task<IReadOnlyList<SecretIssue>> ScanSecretsAsync(
+        IReadOnlyList<IConfigSource> sources,
+        CancellationToken ct = default)
+    {
+        return await ScanSecretsAsync(ResolveSchemaPath(), sources, ct);
+    }
+
+    /// <summary>
     /// Maps a validation result to a process exit code.
     /// </summary>
     /// <param name="result">The validation result.</param>
@@ -137,7 +206,7 @@ public sealed class EnvDoctorRunner
     /// <summary>
     /// Maps secret-scan issues to a process exit code.
     /// </summary>
-    /// <param name="issues">The issues returned by <see cref="ScanSecretsAsync"/>.</param>
+    /// <param name="issues">The issues returned by <see cref="ScanSecretsAsync(string, IReadOnlyList{IConfigSource}, CancellationToken)"/>.</param>
     /// <returns>
     /// <c>0</c> when there are no issues, <c>2</c> when every issue is <see cref="SecretIssueKind.UndeclaredSecretLike"/>
     /// (a warning-level finding), <c>1</c> otherwise.
@@ -153,6 +222,17 @@ public sealed class EnvDoctorRunner
         }
 
         return issues.All(issue => issue.Kind == SecretIssueKind.UndeclaredSecretLike) ? 2 : 1;
+    }
+
+    private string ResolveSchemaPath()
+    {
+        string? schemaPath = _options?.Value.SchemaPath;
+        if (string.IsNullOrWhiteSpace(schemaPath))
+        {
+            throw new InvalidOperationException("EnvDoctorOptions.SchemaPath is not configured.");
+        }
+
+        return schemaPath;
     }
 
     /// <summary>
