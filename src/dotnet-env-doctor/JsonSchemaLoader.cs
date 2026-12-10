@@ -17,6 +17,16 @@ namespace DotnetEnvDoctor;
 /// </remarks>
 public sealed class JsonSchemaLoader : IConfigSchemaLoader
 {
+    // Same document options as JsonFileConfigSource, so a schema accepts the JSON dialect its config files accept.
+    private static readonly JsonDocumentOptions DocumentOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
+    // Same options and default timeout as RegexPatternRule, so a pattern that loads here is compiled the same way when validating.
+    private static readonly TimeSpan PatternMatchTimeout = TimeSpan.FromSeconds(1);
+
     /// <summary>
     /// Parses a schema from a JSON string.
     /// </summary>
@@ -31,7 +41,7 @@ public sealed class JsonSchemaLoader : IConfigSchemaLoader
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(json);
+            document = JsonDocument.Parse(json, DocumentOptions);
         }
         catch (JsonException ex)
         {
@@ -63,7 +73,7 @@ public sealed class JsonSchemaLoader : IConfigSchemaLoader
         {
             try
             {
-                document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+                document = await JsonDocument.ParseAsync(stream, DocumentOptions, cancellationToken);
             }
             catch (JsonException ex)
             {
@@ -143,7 +153,7 @@ public sealed class JsonSchemaLoader : IConfigSchemaLoader
         {
             try
             {
-                _ = new Regex(pattern);
+                _ = new Regex(pattern, RegexOptions.CultureInvariant, PatternMatchTimeout);
             }
             catch (ArgumentException ex)
             {

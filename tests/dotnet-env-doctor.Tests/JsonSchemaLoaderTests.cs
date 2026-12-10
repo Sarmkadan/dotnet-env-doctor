@@ -212,10 +212,56 @@ public sealed class JsonSchemaLoaderTests : IDisposable
     }
 
     [Fact]
+    public void Parse_CommentsAndTrailingCommas_ReturnsSchema()
+    {
+        var schema = JsonSchemaLoader.Parse(SchemaWithCommentsAndTrailingCommas);
+
+        Assert.Equal(2, schema.Keys.Count);
+        Assert.Equal("ConnectionStrings:Default", schema.Keys[0].Key);
+        Assert.Equal(ConfigValueKind.ConnectionString, schema.Keys[0].Kind);
+        Assert.Equal("^Server=", schema.Keys[0].Pattern);
+        Assert.Equal("Port", schema.Keys[1].Key);
+        Assert.Equal(ConfigValueKind.Integer, schema.Keys[1].Kind);
+    }
+
+    [Fact]
+    public async Task LoadAsync_CommentsAndTrailingCommas_ReturnsSchema()
+    {
+        var path = WriteSchema(SchemaWithCommentsAndTrailingCommas);
+
+        var schema = await new JsonSchemaLoader().LoadAsync(path);
+
+        Assert.Equal(2, schema.Keys.Count);
+        Assert.Equal("ConnectionStrings:Default", schema.Keys[0].Key);
+        Assert.Equal(ConfigValueKind.ConnectionString, schema.Keys[0].Kind);
+        Assert.Equal("^Server=", schema.Keys[0].Pattern);
+        Assert.Equal("Port", schema.Keys[1].Key);
+        Assert.Equal(ConfigValueKind.Integer, schema.Keys[1].Kind);
+    }
+
+    [Fact]
     public void Parse_NullJson_ThrowsArgumentNullException()
     {
         Assert.Throws<ArgumentNullException>(() => JsonSchemaLoader.Parse(null!));
     }
+
+    private const string SchemaWithCommentsAndTrailingCommas = """
+        // Line comment before the document.
+        {
+            /* Block comment before the key list. */
+            "keys": [
+                { // line comment inside an entry
+                    "key": "ConnectionStrings:Default",
+                    "kind": "ConnectionString",
+                    "pattern": "^Server=", /* block comment between properties */
+                },
+                {
+                    "key": "Port",
+                    "kind": "Integer",
+                },
+            ],
+        }
+        """;
 
     private string WriteSchema(string json)
     {
