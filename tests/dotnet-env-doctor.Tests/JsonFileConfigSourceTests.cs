@@ -71,6 +71,42 @@ public sealed class JsonFileConfigSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadAsync_EmptyNestedObject_StoredAsNullAtSectionKey()
+    {
+        var path = WriteJson("""{"Features":{}}""");
+
+        var snapshot = await new JsonFileConfigSource(path).ReadAsync();
+
+        var entry = Assert.Single(snapshot.Values);
+        Assert.Equal("Features", entry.Key);
+        Assert.Null(entry.Value);
+    }
+
+    [Fact]
+    public async Task ReadAsync_EmptyArray_StoredAsNullAtKey()
+    {
+        var path = WriteJson("""{"Hosts":[]}""");
+
+        var snapshot = await new JsonFileConfigSource(path).ReadAsync();
+
+        var entry = Assert.Single(snapshot.Values);
+        Assert.Equal("Hosts", entry.Key);
+        Assert.Null(entry.Value);
+    }
+
+    [Fact]
+    public async Task ReadAsync_ArrayOfObjects_UsesIndexedSectionKeys()
+    {
+        var path = WriteJson("""{"Items":[{"Name":"a"},{"Name":"b"}]}""");
+
+        var snapshot = await new JsonFileConfigSource(path).ReadAsync();
+
+        Assert.Equal(2, snapshot.Values.Count);
+        Assert.Equal("a", snapshot.Values["Items:0:Name"]);
+        Assert.Equal("b", snapshot.Values["Items:1:Name"]);
+    }
+
+    [Fact]
     public async Task ReadAsync_Keys_AreCaseInsensitive()
     {
         var path = WriteJson("""{"ConnectionStrings":{"Default":"x"}}""");

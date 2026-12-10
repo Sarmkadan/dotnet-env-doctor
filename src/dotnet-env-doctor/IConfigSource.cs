@@ -138,9 +138,18 @@ public sealed class JsonFileConfigSource : IConfigSource
         switch (element.ValueKind)
         {
             case JsonValueKind.Object:
+                var hasProperties = false;
                 foreach (var property in element.EnumerateObject())
                 {
+                    hasProperties = true;
                     Flatten(property.Value, prefix.Length == 0 ? property.Name : $"{prefix}:{property.Name}", target);
+                }
+
+                // Matches Microsoft.Extensions.Configuration: an empty nested object is recorded as a null value at its
+                // own key. An empty root object has no key to record it under, so it still produces nothing.
+                if (!hasProperties && prefix.Length > 0)
+                {
+                    target[prefix] = null;
                 }
 
                 break;
@@ -152,6 +161,12 @@ public sealed class JsonFileConfigSource : IConfigSource
                     var key = prefix.Length == 0 ? index.ToString(CultureInfo.InvariantCulture) : $"{prefix}:{index.ToString(CultureInfo.InvariantCulture)}";
                     Flatten(item, key, target);
                     index++;
+                }
+
+                // An empty array is recorded the same way as an empty object (see above).
+                if (index == 0 && prefix.Length > 0)
+                {
+                    target[prefix] = null;
                 }
 
                 break;
