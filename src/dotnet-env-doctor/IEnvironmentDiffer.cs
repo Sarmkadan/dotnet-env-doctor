@@ -20,8 +20,8 @@ public enum DiffKind
 /// </summary>
 /// <param name="Key">Configuration key.</param>
 /// <param name="Kind">Kind of difference.</param>
-/// <param name="LeftValue">Value in the left snapshot, redacted when the schema marks the key as a secret.</param>
-/// <param name="RightValue">Value in the right snapshot, redacted when the schema marks the key as a secret.</param>
+/// <param name="LeftValue">Value in the left snapshot, masked when <see cref="SecretRedactor.ShouldRedact"/> applies.</param>
+/// <param name="RightValue">Value in the right snapshot, masked when <see cref="SecretRedactor.ShouldRedact"/> applies.</param>
 public sealed record DiffEntry(
     string Key,
     DiffKind Kind,
@@ -104,8 +104,7 @@ public interface IEnvironmentDiffer
 public sealed class EnvironmentDiffer : IEnvironmentDiffer
 {
     /// <summary>
-    /// Placeholder written in place of values of keys the schema marks as <see cref="ConfigValueKind.Secret"/>
-    /// or <see cref="ConfigValueKind.ConnectionString"/>. Alias of <see cref="SecretRedactor.Mask"/>.
+    /// Placeholder written in place of values that <see cref="SecretRedactor.ShouldRedact"/> masks. Alias of <see cref="SecretRedactor.Mask"/>.
     /// </summary>
     public const string RedactedValue = SecretRedactor.Mask;
 

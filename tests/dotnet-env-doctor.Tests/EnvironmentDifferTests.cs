@@ -214,6 +214,68 @@ public sealed class EnvironmentDifferTests
     }
 
     [Fact]
+    public void Diff_HighEntropyUndeclaredValueNoSchema_BothValuesMasked()
+    {
+        const string stagingValue = "Qz7$pLm2Vx9RtBn4Wc8Y";
+        const string productionValue = "Hk3!wQp8Zr2Ls7Vn5Mt1";
+        var staging = Staging(("Feature:Blob", stagingValue));
+        var production = Production(("Feature:Blob", productionValue));
+
+        var result = new EnvironmentDiffer().Diff(staging, production);
+
+        var entry = Assert.Single(result.Entries);
+        Assert.Equal("***", entry.LeftValue);
+        Assert.Equal("***", entry.RightValue);
+        AssertNoRawValue(result, stagingValue, productionValue);
+    }
+
+    [Fact]
+    public void Diff_ConnectionStringUndeclaredNoSchema_BothValuesMasked()
+    {
+        const string stagingConnection = "Server=staging-db;Password=staging-pw-333";
+        const string productionConnection = "Server=prod-db;Password=production-pw-444";
+        var staging = Staging(("ConnectionStrings:Default", stagingConnection));
+        var production = Production(("ConnectionStrings:Default", productionConnection));
+
+        var result = new EnvironmentDiffer().Diff(staging, production);
+
+        var entry = Assert.Single(result.Entries);
+        Assert.Equal("***", entry.LeftValue);
+        Assert.Equal("***", entry.RightValue);
+        AssertNoRawValue(result, stagingConnection, productionConnection);
+    }
+
+    [Fact]
+    public void Diff_PlainLoggingValueNoSchema_NotMasked()
+    {
+        var staging = Staging(("Logging:LogLevel:Default", "Debug"));
+        var production = Production(("Logging:LogLevel:Default", "Warning"));
+
+        var result = new EnvironmentDiffer().Diff(staging, production);
+
+        var entry = Assert.Single(result.Entries);
+        Assert.Equal("Debug", entry.LeftValue);
+        Assert.Equal("Warning", entry.RightValue);
+    }
+
+    [Fact]
+    public void Diff_SensitiveNameDeclaredAsString_NotMasked()
+    {
+        var schema = new ConfigSchema(
+        [
+            new ConfigKeySpec("Auth:Token", ConfigValueKind.String),
+        ]);
+        var staging = Staging(("Auth:Token", "plain-staging"));
+        var production = Production(("Auth:Token", "plain-production"));
+
+        var result = new EnvironmentDiffer().Diff(staging, production, schema);
+
+        var entry = Assert.Single(result.Entries);
+        Assert.Equal("plain-staging", entry.LeftValue);
+        Assert.Equal("plain-production", entry.RightValue);
+    }
+
+    [Fact]
     public void Diff_Names_CopiedFromSnapshots()
     {
         var staging = Staging(("Logging:Level", "Debug"));

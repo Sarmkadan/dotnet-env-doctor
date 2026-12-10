@@ -78,9 +78,15 @@ public sealed class SecretRedactorTests
     }
 
     [Fact]
-    public void RedactIfSecret_NullSchema_ReturnsValueUnchanged()
+    public void RedactIfSecret_NullSchemaPlainKey_ReturnsValueUnchanged()
     {
-        Assert.Equal("hunter2", SecretRedactor.RedactIfSecret(null, "Db:Password", "hunter2"));
+        Assert.Equal("Debug", SecretRedactor.RedactIfSecret(null, "Logging:Level", "Debug"));
+    }
+
+    [Fact]
+    public void RedactIfSecret_NullSchemaSensitiveName_ReturnsMask()
+    {
+        Assert.Equal(SecretRedactor.Mask, SecretRedactor.RedactIfSecret(null, "Db:Password", "hunter2"));
     }
 
     [Fact]

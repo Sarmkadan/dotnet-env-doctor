@@ -194,8 +194,8 @@ dotnet-env-doctor is built so that secret values do not leave the process throug
 
 - **Findings never contain values.** Finding messages are fixed text. `ED002` says what kind was expected, and `ED003` names the schema pattern. Neither echoes the value.
 - **Secret issues never contain values.** `SecretIssue.Message` is fixed text, and `Source` is a source name.
-- **Diffs mask `Secret` and `ConnectionString` values as `***`.** Redaction happens only when you pass the schema to `EnvironmentDiffer.Diff` or `EnvDoctorRunner.DiffAsync`. Without a schema nothing is masked. Keys the schema does not declare are never masked. Null and empty values are left as they are.
-- **JSON diff output inherits that redaction.** `JsonReportWriter.Write(DiffResult)` writes the values the differ returned, so it is masked only when the diff was built with a schema.
+- **Diffs mask secret values as `***`.** A key the schema declares as `Secret` or `ConnectionString` is always masked, and a key the schema declares with any other kind is never masked, whatever its name or value. For keys the schema does not declare (or when no schema is passed to `EnvironmentDiffer.Diff` or `EnvDoctorRunner.DiffAsync`), a value is masked when its last key segment is `password`, `pwd`, `secret`, `token`, `apikey`, `api_key` or `connectionstring` (case-insensitive), when the key lives under a `ConnectionStrings` section, or when the value looks like a credential (high entropy or a known token prefix). Null and empty values are left as they are.
+- **JSON diff output inherits that redaction.** `JsonReportWriter.Write(DiffResult)` writes the values the differ returned, so it is masked by the same rules.
 - **`.env` is not treated as committed by default.** `SecretDetectorOptions.CommittedFilePatterns` defaults to `appsettings.json`, `appsettings.*.json` and `*.env.example`. A real secret in a `.env` file is not reported as `SecretInCommittedFile`. Add `*.env` to the list if your team commits `.env` files.
 
 ## Schema file format

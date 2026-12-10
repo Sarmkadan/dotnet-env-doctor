@@ -11,6 +11,19 @@ public static class SecretRedactor
     /// </summary>
     public const string Mask = "***";
 
+    private static readonly SecretDetectorOptions DefaultDetectorOptions = new();
+
+    private static readonly HashSet<string> SensitiveKeyNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "password",
+        "pwd",
+        "secret",
+        "token",
+        "apikey",
+        "api_key",
+        "connectionstring",
+    };
+
     /// <summary>
     /// Returns <c>true</c> when values of the given kind must be redacted.
     /// </summary>
@@ -49,16 +62,50 @@ public static class SecretRedactor
         string.IsNullOrEmpty(value) ? value : Mask;
 
     /// <summary>
-    /// Masks <paramref name="value"/> when <paramref name="key"/> is a secret according to <paramref name="schema"/>;
+    /// Decides whether <paramref name="value"/> of <paramref name="key"/> must be masked.
+    /// A key the schema declares is redacted only when its kind is <see cref="ConfigValueKind.Secret"/>
+    /// or <see cref="ConfigValueKind.ConnectionString"/>; the declaration wins over any heuristic.
+    /// An undeclared key (or a <c>null</c> schema) is redacted when its last segment is one of
+    /// <c>password</c>, <c>pwd</c>, <c>secret</c>, <c>token</c>, <c>apikey</c>, <c>api_key</c> or
+    /// <c>connectionstring</c> (case-insensitive), when its first segment is <c>ConnectionStrings</c>,
+    /// or when the value looks like a credential according to <see cref="SecretHeuristics.LooksLikeSecret"/>
+    /// with default <see cref="SecretDetectorOptions"/>.
+    /// </summary>
+    /// <param name="schema">Schema to consult, or <c>null</c>.</param>
+    /// <param name="key">Colon-separated configuration key (case-insensitive).</param>
+    /// <param name="value">Value to test; <c>null</c> and empty values never look like secrets.</param>
+    /// <returns><c>true</c> when the value must be masked.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="key"/> is <c>null</c>.</exception>
+    public static bool ShouldRedact(IConfigSchema? schema, string key, string? value)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+
+        if (schema is not null && schema.TryGetSpec(key, out var spec) && spec is not null)
+        {
+            return IsSecretKind(spec.Kind);
+        }
+
+        return HasSensitiveName(key) || SecretHeuristics.LooksLikeSecret(value, DefaultDetectorOptions);
+    }
+
+    /// <summary>
+    /// Masks <paramref name="value"/> when <see cref="ShouldRedact"/> returns <c>true</c> for <paramref name="key"/>;
     /// otherwise returns it unchanged.
     /// </summary>
-    /// <param name="schema">Schema to consult, or <c>null</c> (nothing is redacted).</param>
+    /// <param name="schema">Schema to consult, or <c>null</c> for undeclared keys only.</param>
     /// <param name="key">Configuration key (case-insensitive).</param>
     /// <param name="value">Value to possibly redact.</param>
-    /// <returns>The value, masked when the key is secret.</returns>
+    /// <returns>The value, masked when it must be redacted.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="key"/> is <c>null</c>.</exception>
     public static string? RedactIfSecret(IConfigSchema? schema, string key, string? value) =>
-        IsSecretKey(schema, key) ? Redact(value) : value;
+        ShouldRedact(schema, key, value) ? Redact(value) : value;
+
+    private static bool HasSensitiveName(string key)
+    {
+        var segments = key.Split(':');
+        return SensitiveKeyNames.Contains(segments[^1])
+            || string.Equals(segments[0], "ConnectionStrings", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// Creates a copy of <paramref name="snapshot"/> in which every value whose key is a secret
