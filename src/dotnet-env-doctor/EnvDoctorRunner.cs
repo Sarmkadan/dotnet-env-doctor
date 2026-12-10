@@ -94,7 +94,7 @@ public sealed class EnvDoctorRunner
         var snapshots = await ReadAllAsync(sources, ct);
         var merged = SnapshotMerger.Merge(snapshots);
 
-        return _validator.Validate(schema, merged.Snapshot, options);
+        return AttributeSources(_validator.Validate(schema, merged.Snapshot, options), merged.Origins);
     }
 
     /// <summary>
@@ -222,6 +222,21 @@ public sealed class EnvDoctorRunner
         }
 
         return issues.All(issue => issue.Kind == SecretIssueKind.UndeclaredSecretLike) ? 2 : 1;
+    }
+
+    /// <summary>
+    /// Replaces the merged snapshot name on findings about present values with the source that supplied the winning value.
+    /// Findings for missing required keys keep the merged name, since no source supplied a value.
+    /// </summary>
+    private static ValidationResult AttributeSources(ValidationResult result, IReadOnlyDictionary<string, string> origins)
+    {
+        var findings = result.Findings
+            .Select(f => f.Code != FindingCodes.MissingRequired && origins.TryGetValue(f.Key, out var origin)
+                ? f with { Source = origin }
+                : f)
+            .ToList();
+
+        return new ValidationResult(findings);
     }
 
     private string ResolveSchemaPath()

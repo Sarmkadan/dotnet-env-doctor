@@ -1,3 +1,5 @@
+using System.Collections;
+
 namespace DotnetEnvDoctor.Tests;
 
 public sealed class EnvDoctorRunnerTests : IDisposable
@@ -59,6 +61,47 @@ public sealed class EnvDoctorRunnerTests : IDisposable
         Assert.False(result.IsValid);
         Assert.Contains(result.Findings, f => f.Key == "Api:Key" && f.Code == FindingCodes.MissingRequired);
         Assert.Equal(1, EnvDoctorRunner.ToExitCode(result));
+    }
+
+    [Fact]
+    public async Task ValidateAsync_PatternFailsInSecondJsonFile_FindingSourceIsThatFile()
+    {
+        const string patternSchema = """
+            { "keys": [
+                { "key": "ConnectionStrings:Default", "kind": "String", "required": true, "pattern": "^Server=" }
+            ] }
+            """;
+        var schemaPath = WriteFile("schema.json", patternSchema);
+        var baseSource = new JsonFileConfigSource(WriteFile("appsettings.json", """{ "ConnectionStrings": { "Default": "Server=db" } }"""));
+        var overrideSource = new JsonFileConfigSource(WriteFile("appsettings.Production.json", """{ "ConnectionStrings": { "Default": "Database=db" } }"""));
+
+        var result = await new EnvDoctorRunner().ValidateAsync(schemaPath, [baseSource, overrideSource]);
+
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("ConnectionStrings:Default", finding.Key);
+        Assert.Equal(FindingCodes.PatternMismatch, finding.Code);
+        Assert.Equal("appsettings.Production.json", finding.Source);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_KindFailsInEnvironment_FindingSourceIsEnvironment()
+    {
+        const string kindSchema = """
+            { "keys": [
+                { "key": "Api:Port", "kind": "Integer", "required": true }
+            ] }
+            """;
+        var schemaPath = WriteFile("schema.json", kindSchema);
+        var jsonSource = new JsonFileConfigSource(WriteFile("appsettings.json", """{ "Api": { "Port": "8080" } }"""));
+        var table = new Hashtable { ["Api__Port"] = "not-a-number" };
+        var envSource = new EnvironmentConfigSource(null, () => table);
+
+        var result = await new EnvDoctorRunner().ValidateAsync(schemaPath, [jsonSource, envSource]);
+
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("Api:Port", finding.Key);
+        Assert.Equal(FindingCodes.KindMismatch, finding.Code);
+        Assert.Equal("environment", finding.Source);
     }
 
     [Fact]
