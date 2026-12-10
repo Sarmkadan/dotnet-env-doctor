@@ -209,14 +209,15 @@ public sealed class EnvironmentConfigSource : IConfigSource
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var entries = new List<(string Key, string VariableName, string? Value)>();
         foreach (DictionaryEntry entry in _variablesProvider())
         {
-            if (entry.Key is not string name)
+            if (entry.Key is not string variableName)
             {
                 continue;
             }
 
+            var name = variableName;
             if (_prefix is not null)
             {
                 if (!name.StartsWith(_prefix, StringComparison.OrdinalIgnoreCase))
@@ -234,8 +235,19 @@ public sealed class EnvironmentConfigSource : IConfigSource
                 continue;
             }
 
-            // On a case-insensitive collision the first variable encountered wins.
-            values.TryAdd(name, entry.Value?.ToString());
+            entries.Add((name, variableName, entry.Value?.ToString()));
+        }
+
+        // The provider's enumeration order is undefined, so sort before inserting to make collisions deterministic.
+        // Entries are ordered by mapped key, then by raw variable name, both with ordinal comparison.
+        // On a case-insensitive collision the last entry in that order wins, matching the
+        // last-wins behaviour of Microsoft.Extensions.Configuration.
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, _, value) in entries
+                     .OrderBy(e => e.Key, StringComparer.Ordinal)
+                     .ThenBy(e => e.VariableName, StringComparer.Ordinal))
+        {
+            values[key] = value;
         }
 
         return Task.FromResult(new ConfigSnapshot(Name, values));

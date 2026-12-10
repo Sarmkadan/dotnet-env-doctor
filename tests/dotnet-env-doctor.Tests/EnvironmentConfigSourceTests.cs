@@ -93,6 +93,28 @@ public sealed class EnvironmentConfigSourceTests
     }
 
     [Fact]
+    public async Task ReadAsync_CaseVariantDuplicates_ResultIndependentOfInsertionOrder()
+    {
+        var forward = new Hashtable
+        {
+            ["Db__Password"] = "from-mixed-case",
+            ["DB__PASSWORD"] = "from-upper-case",
+        };
+        var reverse = new Hashtable
+        {
+            ["DB__PASSWORD"] = "from-upper-case",
+            ["Db__Password"] = "from-mixed-case",
+        };
+
+        var first = await new EnvironmentConfigSource(null, () => forward).ReadAsync();
+        var second = await new EnvironmentConfigSource(null, () => reverse).ReadAsync();
+
+        Assert.Equal(first.Values["Db:Password"], second.Values["Db:Password"]);
+        // "DB__PASSWORD" sorts before "Db__Password" under ordinal comparison, so the latter wins.
+        Assert.Equal("from-mixed-case", first.Values["Db:Password"]);
+    }
+
+    [Fact]
     public void Name_WithoutPrefix_IsEnvironment()
     {
         var source = Source(null);
