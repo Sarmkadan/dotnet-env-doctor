@@ -222,6 +222,166 @@ public sealed class SecretDetectorTests
         Assert.Equal("snapshots", ex.ParamName);
     }
 
+    [Theory]
+    [InlineData("Api:Key")]
+    [InlineData("ConnectionStrings:Default")]
+    public void Scan_ConnectionStringAndSecretKinds_MissingSecretWhenAbsent(string key)
+    {
+        // Only the key under test is absent; the other declared secrets are supplied by the environment.
+        (string Key, string? Value)[] supplied =
+        [
+            ("ConnectionStrings:Default", RealConnection),
+            ("Api:Key", RealApiKey),
+            ("Smtp:Password", RealSmtpPassword),
+        ];
+
+        var issues = Scan(
+            Snapshot(AppSettings, ("Logging:LogLevel:Default", "Information")),
+            Snapshot(Production),
+            Snapshot(EnvironmentSource, supplied.Where(e => e.Key != key).ToArray()));
+
+        var issue = Assert.Single(issues, i => i.Key == key);
+        Assert.Equal(SecretIssueKind.MissingSecret, issue.Kind);
+        Assert.Null(issue.Source);
+    }
+
+    [Theory]
+    [InlineData("Api:Key", RealApiKey)]
+    [InlineData("ConnectionStrings:Default", RealConnection)]
+    public void Scan_ConnectionStringAndSecretKinds_SecretInCommittedFileWhenRealValueInJson(string key, string value)
+    {
+        var issues = Scan(
+            Snapshot(AppSettings, (key, value), ("Logging:LogLevel:Default", "Information")),
+            Snapshot(Production),
+            Snapshot(EnvironmentSource, ("ConnectionStrings:Default", RealConnection), ("Api:Key", RealApiKey), ("Smtp:Password", RealSmtpPassword)));
+
+        var issue = Assert.Single(issues, i => i.Key == key && i.Kind == SecretIssueKind.SecretInCommittedFile);
+        Assert.Equal(AppSettings, issue.Source);
+    }
+
+    [Theory]
+    [InlineData(".env.example", true)]
+    [InlineData(".env", false)]
+    [InlineData("environment", false)]
+    public void Scan_SnapshotNameAgainstDefaultPatterns_CommittedOnlyForEnvExample(string name, bool committed)
+    {
+        var issues = Scan(
+            Snapshot(AppSettings, ("Logging:LogLevel:Default", "Information")),
+            Snapshot(Production),
+            Snapshot(name, ("Api:Key", RealApiKey), ("ConnectionStrings:Default", RealConnection), ("Smtp:Password", RealSmtpPassword)));
+
+        var flaggedSources = issues
+            .Where(i => i.Kind == SecretIssueKind.SecretInCommittedFile)
+            .Select(i => i.Source)
+            .Distinct()
+            .ToArray();
+
+        Assert.Equal(committed ? new[] { name } : Array.Empty<string>(), flaggedSources);
+    }
+
+    [Fact]
+    public void Scan_PlaceholdersInCommittedFiles_NoSecretInCommittedFile()
+    {
+        var issues = Scan(
+            Snapshot(AppSettings, ("Api:Key", "<your-api-key>"), ("ConnectionStrings:Default", "CHANGEME"), ("Logging:LogLevel:Default", "Information")),
+            Snapshot(Production, ("Smtp:Password", "xxx")));
+
+        Assert.DoesNotContain(issues, i => i.Kind == SecretIssueKind.SecretInCommittedFile);
+        Assert.Equal(3, issues.Count(i => i.Kind == SecretIssueKind.PlaceholderValue));
+    }
+
+    [Fact]
+    public void Scan_CustomCommittedFilePatterns_ReplaceDefaults()
+    {
+        var options = new SecretDetectorOptions { CommittedFilePatterns = ["config.json"] };
+        var snapshots = new[]
+        {
+            Snapshot(AppSettings, ("Api:Key", RealApiKey), ("Logging:LogLevel:Default", "Information")),
+            Snapshot("config.json", ("Smtp:Password", RealSmtpPassword)),
+            Snapshot(Production),
+            Snapshot(EnvironmentSource, ("ConnectionStrings:Default", RealConnection)),
+        };
+
+        var issues = new SecretDetector(options).Scan(Schema, snapshots);
+
+        // appsettings.json is no longer a committed file, so its real Api:Key is not flagged.
+        var committed = issues.Where(i => i.Kind == SecretIssueKind.SecretInCommittedFile).ToArray();
+        var issue = Assert.Single(committed);
+        Assert.Equal("Smtp:Password", issue.Key);
+        Assert.Equal("config.json", issue.Source);
+    }
+
+    [Fact]
+    public void Scan_CustomPlaceholderValues_ReplaceDefaults()
+    {
+        var options = new SecretDetectorOptions { PlaceholderValues = ["MYSTERY"] };
+        var snapshots = new[]
+        {
+            Snapshot(AppSettings, ("Api:Key", "CHANGEME"), ("Logging:LogLevel:Default", "Information")),
+            Snapshot(Production),
+            Snapshot(EnvironmentSource, ("ConnectionStrings:Default", RealConnection), ("Api:Key", "MYSTERY"), ("Smtp:Password", RealSmtpPassword)),
+        };
+
+        var issues = new SecretDetector(options).Scan(Schema, snapshots);
+
+        // The custom list flags MYSTERY, which is the effective (environment) value.
+        var placeholder = Assert.Single(issues, i => i.Kind == SecretIssueKind.PlaceholderValue);
+        Assert.Equal("Api:Key", placeholder.Key);
+        Assert.Equal(EnvironmentSource, placeholder.Source);
+
+        // CHANGEME is no longer a placeholder, so the committed copy in appsettings.json counts as a real secret.
+        var committed = Assert.Single(issues, i => i.Kind == SecretIssueKind.SecretInCommittedFile);
+        Assert.Equal("Api:Key", committed.Key);
+        Assert.Equal(AppSettings, committed.Source);
+    }
+
+    [Fact]
+    public void Scan_SameKeyDifferentCaseInTwoCommittedFiles_OneIssuePerSource()
+    {
+        var issues = Scan(
+            Snapshot(AppSettings, ("Smtp:Password", RealSmtpPassword), ("ConnectionStrings:Default", RealConnection), ("Logging:LogLevel:Default", "Information")),
+            Snapshot(Production, ("SMTP:PASSWORD", RealSmtpPassword)),
+            Snapshot(EnvironmentSource, ("Api:Key", RealApiKey)));
+
+        var smtp = issues
+            .Where(i => i.Kind == SecretIssueKind.SecretInCommittedFile && string.Equals(i.Key, "Smtp:Password", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        Assert.Equal(2, smtp.Length);
+        Assert.Equal(2, smtp.Select(i => i.Source).Distinct().Count());
+        Assert.Contains(smtp, i => i.Source == AppSettings && i.Key == "Smtp:Password");
+        Assert.Contains(smtp, i => i.Source == Production && i.Key == "SMTP:PASSWORD");
+        Assert.DoesNotContain(issues, i => i.Kind == SecretIssueKind.MissingSecret);
+    }
+
+    [Fact]
+    public void Scan_NoSnapshots_MissingSecretForEachRequiredSecretOnly()
+    {
+        var issues = new SecretDetector().Scan(Schema, Array.Empty<ConfigSnapshot>());
+
+        // Results are ordered by key, so the three declared secrets appear in this order.
+        Assert.Equal(new[] { "Api:Key", "ConnectionStrings:Default", "Smtp:Password" }, issues.Select(i => i.Key));
+        Assert.All(issues, i =>
+        {
+            Assert.Equal(SecretIssueKind.MissingSecret, i.Kind);
+            Assert.Null(i.Source);
+        });
+    }
+
+    [Fact]
+    public void Scan_WhitespaceOnlySecret_MissingSecret()
+    {
+        var issues = Scan(
+            Snapshot(AppSettings, ("Api:Key", "   "), ("Logging:LogLevel:Default", "Information")),
+            Snapshot(Production),
+            Snapshot(EnvironmentSource, ("ConnectionStrings:Default", RealConnection), ("Smtp:Password", RealSmtpPassword)));
+
+        var issue = Assert.Single(issues);
+        Assert.Equal("Api:Key", issue.Key);
+        Assert.Equal(SecretIssueKind.MissingSecret, issue.Kind);
+        Assert.Null(issue.Source);
+    }
+
     private static IReadOnlyList<SecretIssue> Scan(params ConfigSnapshot[] snapshots) =>
         new SecretDetector().Scan(Schema, snapshots);
 
