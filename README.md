@@ -188,6 +188,20 @@ return EnvDoctorRunner.ToExitCode(result);
 
 `JsonReportWriter.Write` also has overloads for `DiffResult` and for the secret issues list.
 
+### SARIF output for CI annotations
+
+`SarifReportWriter.Write` returns a SARIF 2.1.0 log with one run, so CI systems that read SARIF (for example GitHub code scanning) can show each finding as an annotation. Validation findings use rules `ED001` to `ED005`. Secret issues use rules `ED101` to `ED104`, listed below.
+
+- `Severity.Error` maps to level `error`, `Severity.Warning` to `warning` and `Severity.Info` to `note`.
+- Secret issues other than `UndeclaredSecretLike` are `error`. `UndeclaredSecretLike` is `warning`, matching the exit codes.
+- A result gets a `physicalLocation` only when its source name looks like a file name, such as `appsettings.Production.json`. Otherwise the result has no location.
+- Messages are the fixed texts described in [Secret handling](#secret-handling). No configuration value is written.
+
+```csharp
+Console.WriteLine(SarifReportWriter.Write(result));
+Console.WriteLine(SarifReportWriter.Write(detector.Scan(schema, snapshots)));  // IReadOnlyList<SecretIssue>
+```
+
 ## Secret handling
 
 dotnet-env-doctor is built so that secret values do not leave the process through its output:
@@ -305,6 +319,7 @@ dotnet add package DotnetEnvDoctor
 | `ISecretDetector` / `SecretDetector` / `SecretDetectorOptions` / `SecretIssue` | Finds missing, placeholder and leaked secrets |
 | `SecretHeuristics` | Placeholder, entropy and known-token checks, plus the glob matching used for committed files |
 | `JsonReportWriter` | Serialises validation, diff and secret results as JSON for CI |
+| `SarifReportWriter` | Serialises validation and secret results as a SARIF 2.1.0 log for CI annotations |
 | `EnvDoctorRunner` | Facade that loads a schema, reads sources and runs validation, diff and secret scans, with exit-code helpers |
 | `ServiceCollectionExtensions` (`AddEnvDoctor`) | Registers the services with dependency injection and binds `EnvDoctorOptions` |
 
@@ -326,6 +341,15 @@ Validation findings carry a stable code (`FindingCodes`) that will not change on
 
 - `ReportUndeclaredKeys` (default `true`): set it to `false` to skip `ED004` entirely.
 - `TreatWarningsAsErrors` (default `false`): set it to `true` to promote `ED004` to an Error. The result is then invalid.
+
+Secret issues carry codes from `FindingCodes` as well. Each code maps to one `SecretIssueKind`:
+
+| Code | Default severity | Raised when |
+|------|------------------|-------------|
+| `ED101` | Error | `MissingSecret`: a `Secret` or `ConnectionString` key has no value in any source |
+| `ED102` | Error | `SecretInCommittedFile`: a secret has a real value in a file matched by `CommittedFilePatterns` |
+| `ED103` | Warning | `UndeclaredSecretLike`: a value looks like a credential but its key is not declared as a secret |
+| `ED104` | Error | `PlaceholderValue`: a secret still holds a placeholder such as `CHANGEME` |
 
 ```csharp
 var options = new ValidationOptions { ReportUndeclaredKeys = false };        // no ED004 findings
