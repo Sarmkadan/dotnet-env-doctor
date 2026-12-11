@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\dotnet-env-doctor\DotnetEnvDoctor.csproj" />
+    <ProjectReference Include="..\..\src\dotnet-env-doctor.Cli\DotnetEnvDoctor.Cli.csproj" />
   </ItemGroup>
 
 </Project>

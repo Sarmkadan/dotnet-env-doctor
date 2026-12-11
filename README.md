@@ -19,7 +19,7 @@ Configuration bugs are found in production because nobody checks that `appsettin
 ## Quick start
 
 ```bash
-dotnet tool install -g DotnetEnvDoctor
+dotnet tool install -g DotnetEnvDoctor.Cli
 
 # validate a project's configuration against its schema
 env-doctor validate --schema envdoctor.schema.json \
@@ -282,7 +282,7 @@ Patterns are checked only after the kind check passes. A value that fails its ki
 As a global tool:
 
 ```bash
-dotnet tool install -g DotnetEnvDoctor
+dotnet tool install -g DotnetEnvDoctor.Cli
 ```
 
 As a library:
