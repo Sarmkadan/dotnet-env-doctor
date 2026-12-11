@@ -137,6 +137,33 @@ public sealed class SecretHeuristicsTests
     }
 
     [Theory]
+    [InlineData("postgres://admin:S3cr3tP4ss@db.prod:5432/app")]
+    [InlineData("https://user:token@github.com/x.git")]
+    [InlineData("amqp://guest:realpass@mq")]
+    public void LooksLikeSecret_UriWithPassword_ReturnsTrue(string value)
+    {
+        Assert.True(SecretHeuristics.LooksLikeSecret(value, Options));
+    }
+
+    [Fact]
+    public void LooksLikeSecret_UriWithOnlyUser_ReturnsFalse()
+    {
+        Assert.False(SecretHeuristics.LooksLikeSecret("https://deploy-bot@github.com/acme/repo.git", Options));
+    }
+
+    [Fact]
+    public void LooksLikeSecret_UriWithPlaceholderPassword_ReturnsFalse()
+    {
+        Assert.False(SecretHeuristics.LooksLikeSecret("postgres://app:${DB_PASS}@db.prod:5432/app", Options));
+    }
+
+    [Fact]
+    public void LooksLikeSecret_LongTokenStartingWithSlash_ReturnsTrue()
+    {
+        Assert.True(SecretHeuristics.LooksLikeSecret("/Qz7pLm2Vx9RtBn4Wc8Yd3Hf6Gj1KsEa0Tu5XoLq", Options));
+    }
+
+    [Theory]
     [InlineData("a-", "a-", true)]
     [InlineData("A-", "a-", false)]
     public void HasKnownTokenPrefix_PrefixCase_IsOrdinal(string value, string prefix, bool expected)

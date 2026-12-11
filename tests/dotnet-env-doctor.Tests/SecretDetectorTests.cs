@@ -145,6 +145,44 @@ public sealed class SecretDetectorTests
     }
 
     [Fact]
+    public void Scan_UriWithPasswordOnStringKey_UndeclaredSecretLikeWithoutLeakingPassword()
+    {
+        const string uriPassword = "S3cr3tP4ss";
+        var issues = Scan(Healthy(environmentLogLevel: $"postgres://admin:{uriPassword}@db.prod:5432/app"));
+
+        var issue = Assert.Single(issues, i => i.Key == "Logging:LogLevel:Default");
+        Assert.Equal(SecretIssueKind.UndeclaredSecretLike, issue.Kind);
+        Assert.Equal(EnvironmentSource, issue.Source);
+        Assert.DoesNotContain(uriPassword, issue.Message);
+    }
+
+    [Fact]
+    public void Scan_UriWithOnlyUserOnStringKey_NoIssue()
+    {
+        var issues = Scan(Healthy(environmentLogLevel: "https://deploy-bot@github.com/acme/repo.git"));
+
+        Assert.Empty(issues);
+    }
+
+    [Fact]
+    public void Scan_UriWithPlaceholderPasswordOnStringKey_NoIssue()
+    {
+        var issues = Scan(Healthy(environmentLogLevel: "postgres://app:${DB_PASS}@db.prod:5432/app"));
+
+        Assert.Empty(issues);
+    }
+
+    [Fact]
+    public void Scan_LongTokenStartingWithSlashOnStringKey_UndeclaredSecretLike()
+    {
+        var issues = Scan(Healthy(environmentLogLevel: "/Qz7pLm2Vx9RtBn4Wc8Yd3Hf6Gj1KsEa0Tu5XoLq"));
+
+        var issue = Assert.Single(issues, i => i.Key == "Logging:LogLevel:Default");
+        Assert.Equal(SecretIssueKind.UndeclaredSecretLike, issue.Kind);
+        Assert.Equal(EnvironmentSource, issue.Source);
+    }
+
+    [Fact]
     public void Scan_DetectUndeclaredDisabled_NoUndeclaredIssues()
     {
         var snapshots = Healthy(environmentLogLevel: HighEntropyLogLevel);

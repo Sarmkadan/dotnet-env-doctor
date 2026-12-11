@@ -115,10 +115,12 @@ public static class SecretHeuristics
     /// <see cref="SecretDetectorOptions.EntropyThreshold"/>.
     /// </summary>
     /// <remarks>
-    /// Values that parse as an absolute URI, a boolean or a number are never secret-like, whatever their entropy.
+    /// Absolute URIs with a scheme and host are not secret-like, unless their user info carries a
+    /// non-placeholder password (<c>scheme://user:password@host</c>). Values that parse as a boolean or a number
+    /// are never secret-like, whatever their entropy. A value starting with <c>/</c> is not treated as a file URI.
     /// </remarks>
     /// <param name="value">The configuration value to check.</param>
-    /// <param name="options">Options supplying the length, entropy and prefix thresholds.</param>
+    /// <param name="options">Options supplying the length, entropy, prefix and placeholder settings.</param>
     /// <returns><c>true</c> when the value appears to be a credential.</returns>
     public static bool LooksLikeSecret(string? value, SecretDetectorOptions options)
     {
@@ -129,8 +131,12 @@ public static class SecretHeuristics
             return false;
         }
 
-        if (Uri.TryCreate(value, UriKind.Absolute, out _)
-            || bool.TryParse(value, out _)
+        if (Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) && IsNetworkUri(uri))
+        {
+            return HasSecretPassword(uri, options);
+        }
+
+        if (bool.TryParse(value, out _)
             || double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
         {
             return false;
@@ -138,6 +144,21 @@ public static class SecretHeuristics
 
         return HasKnownTokenPrefix(value, options.KnownTokenPrefixes)
             || ShannonEntropy(value) >= options.EntropyThreshold;
+    }
+
+    private static bool IsNetworkUri(Uri uri) => !uri.IsFile && uri.Host.Length > 0;
+
+    private static bool HasSecretPassword(Uri uri, SecretDetectorOptions options)
+    {
+        string userInfo = uri.UserInfo;
+        int separator = userInfo.IndexOf(':');
+        if (separator < 0)
+        {
+            return false;
+        }
+
+        string password = Uri.UnescapeDataString(userInfo[(separator + 1)..]);
+        return !IsPlaceholder(password, options.PlaceholderValues);
     }
 
     /// <summary>
