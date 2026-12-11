@@ -42,6 +42,10 @@ public sealed class DotEnvFileConfigSourceTests : IDisposable
     [InlineData("KEY=\"a\\nb\"", "a\nb")]
     [InlineData("KEY=\"say \\\"hi\\\"\"", "say \"hi\"")]
     [InlineData("KEY=\"C:\\\\temp\"", "C:\\temp")]
+    [InlineData("KEY=\"a\\rb\"", "a\rb")]
+    [InlineData("KEY=\"a\\tb\"", "a\tb")]
+    [InlineData("KEY='a\\tb'", "a\\tb")]
+    [InlineData("KEY='a\\rb'", "a\\rb")]
     [InlineData("KEY=\"quoted\" # trailing comment", "quoted")]
     public void TryParseLine_QuotedValue_UnwrapsAndUnescapes(string line, string expectedValue)
     {
@@ -83,6 +87,66 @@ public sealed class DotEnvFileConfigSourceTests : IDisposable
         Assert.Equal("Server=localhost;Database=app", snapshot.Values["ConnectionStrings:Default"]);
         Assert.Equal("Information", snapshot.Values["Logging:LogLevel:Default"]);
         Assert.Equal("hello # not a comment", snapshot.Values["Greeting"]);
+    }
+
+    [Fact]
+    public async Task ReadAsync_MultiLinePemValue_KeepsLineBreaks()
+    {
+        var path = WriteEnv("""
+            Signing__Key="-----BEGIN PRIVATE KEY-----
+            MIIEvQIBADANBgkqhkiG9w0BAQEFAASC
+            -----END PRIVATE KEY-----"
+            """);
+
+        var snapshot = await new DotEnvFileConfigSource(path).ReadAsync();
+
+        var entry = Assert.Single(snapshot.Values);
+        Assert.Equal("Signing:Key", entry.Key);
+        Assert.Equal("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----", entry.Value);
+    }
+
+    [Fact]
+    public async Task ReadAsync_MultiLineValueFollowedByKey_ParsesBothEntries()
+    {
+        var path = WriteEnv("""
+            Certificate="line one
+            line two"
+            Other=after
+            """);
+
+        var snapshot = await new DotEnvFileConfigSource(path).ReadAsync();
+
+        Assert.Equal(2, snapshot.Values.Count);
+        Assert.Equal("line one\nline two", snapshot.Values["Certificate"]);
+        Assert.Equal("after", snapshot.Values["Other"]);
+    }
+
+    [Fact]
+    public async Task ReadAsync_SingleQuotedMultiLineValue_KeepsEscapesLiteral()
+    {
+        var path = WriteEnv("""
+            Key='first\tline
+            second\n'
+            """);
+
+        var snapshot = await new DotEnvFileConfigSource(path).ReadAsync();
+
+        Assert.Equal("first\\tline\nsecond\\n", snapshot.Values["Key"]);
+    }
+
+    [Fact]
+    public async Task ReadAsync_UnterminatedMultiLineValue_ThrowsFormatExceptionAtStartLine()
+    {
+        var path = WriteEnv("""
+            A=1
+            Key="-----BEGIN PRIVATE KEY-----
+            body
+            -----END PRIVATE KEY-----
+            """);
+
+        var ex = await Assert.ThrowsAsync<FormatException>(() => new DotEnvFileConfigSource(path).ReadAsync());
+
+        Assert.Contains("line 2", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]
