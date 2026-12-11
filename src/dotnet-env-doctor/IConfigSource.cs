@@ -190,9 +190,21 @@ public sealed class JsonFileConfigSource : IConfigSource
 /// <summary>
 /// Reads process environment variables, translating <c>__</c> into the <c>:</c> section separator
 /// (the same convention used by <c>Microsoft.Extensions.Configuration.EnvironmentVariables</c>).
+/// Azure App Service connection-string variables (<c>SQLCONNSTR_{name}</c>, <c>CUSTOMCONNSTR_{name}</c>, ...) map to
+/// <c>ConnectionStrings:{name}</c>; the non-custom kinds also add <c>ConnectionStrings:{name}_ProviderName</c>.
 /// </summary>
 public sealed class EnvironmentConfigSource : IConfigSource
 {
+    // Azure App Service connection-string variables, with the provider name MEC adds for each (null = none).
+    private static readonly (string Prefix, string? ProviderName)[] ConnectionStringPrefixes =
+    [
+        ("CUSTOMCONNSTR_", null),
+        ("SQLCONNSTR_", "System.Data.SqlClient"),
+        ("SQLAZURECONNSTR_", "System.Data.SqlClient"),
+        ("MYSQLCONNSTR_", "MySql.Data.MySqlClient"),
+        ("POSTGRESQLCONNSTR_", "Npgsql"),
+    ];
+
     private readonly string? _prefix;
     private readonly Func<IDictionary> _variablesProvider;
 
@@ -232,6 +244,19 @@ public sealed class EnvironmentConfigSource : IConfigSource
                 continue;
             }
 
+            if (TryGetConnectionStringMapping(variableName, out var connectionStringName, out var providerName))
+            {
+                // Mirrors Microsoft.Extensions.Configuration: the user prefix is matched against the mapped
+                // "ConnectionStrings:" key, not the raw variable name, so a prefixed read never sees these variables.
+                AddMapped(entries, variableName, $"ConnectionStrings:{connectionStringName}", entry.Value?.ToString());
+                if (providerName is not null)
+                {
+                    AddMapped(entries, variableName, $"ConnectionStrings:{connectionStringName}_ProviderName", providerName);
+                }
+
+                continue;
+            }
+
             var name = variableName;
             if (_prefix is not null)
             {
@@ -266,5 +291,44 @@ public sealed class EnvironmentConfigSource : IConfigSource
         }
 
         return Task.FromResult(new ConfigSnapshot(Name, values));
+    }
+
+    private static bool TryGetConnectionStringMapping(string variableName, out string connectionStringName, out string? providerName)
+    {
+        foreach (var (prefix, provider) in ConnectionStringPrefixes)
+        {
+            if (variableName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                connectionStringName = variableName[prefix.Length..].Replace("__", ":", StringComparison.Ordinal);
+                providerName = provider;
+                return true;
+            }
+        }
+
+        connectionStringName = string.Empty;
+        providerName = null;
+        return false;
+    }
+
+    private void AddMapped(List<(string Key, string VariableName, string? Value)> entries, string variableName, string mappedKey, string? value)
+    {
+        var key = mappedKey;
+        if (_prefix is not null)
+        {
+            var normalizedPrefix = _prefix.Replace("__", ":", StringComparison.Ordinal);
+            if (!key.StartsWith(normalizedPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            key = key[normalizedPrefix.Length..];
+        }
+
+        if (key.Length == 0)
+        {
+            return;
+        }
+
+        entries.Add((key, variableName, value));
     }
 }

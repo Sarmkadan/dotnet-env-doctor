@@ -142,6 +142,95 @@ public sealed class EnvironmentConfigSourceTests
         }
     }
 
+    [Theory]
+    [InlineData("CUSTOMCONNSTR_Default")]
+    [InlineData("SQLCONNSTR_Default")]
+    [InlineData("SQLAZURECONNSTR_Default")]
+    [InlineData("MYSQLCONNSTR_Default")]
+    [InlineData("POSTGRESQLCONNSTR_Default")]
+    public async Task ReadAsync_AzureConnectionStringPrefix_MapsToConnectionStrings(string variableName)
+    {
+        var source = Source(null, (variableName, "Server=db"));
+
+        var snapshot = await source.ReadAsync();
+
+        Assert.Equal("Server=db", snapshot.Values["ConnectionStrings:Default"]);
+        Assert.DoesNotContain(variableName, snapshot.Values.Keys);
+    }
+
+    [Theory]
+    [InlineData("SQLCONNSTR_Default", "System.Data.SqlClient")]
+    [InlineData("SQLAZURECONNSTR_Default", "System.Data.SqlClient")]
+    [InlineData("MYSQLCONNSTR_Default", "MySql.Data.MySqlClient")]
+    [InlineData("POSTGRESQLCONNSTR_Default", "Npgsql")]
+    public async Task ReadAsync_NonCustomConnectionStringPrefix_AddsProviderName(string variableName, string provider)
+    {
+        var source = Source(null, (variableName, "Server=db"));
+
+        var snapshot = await source.ReadAsync();
+
+        Assert.Equal(provider, snapshot.Values["ConnectionStrings:Default_ProviderName"]);
+    }
+
+    [Fact]
+    public async Task ReadAsync_CustomConnectionStringPrefix_AddsNoProviderName()
+    {
+        var source = Source(null, ("CUSTOMCONNSTR_Default", "Server=db"));
+
+        var snapshot = await source.ReadAsync();
+
+        Assert.DoesNotContain("ConnectionStrings:Default_ProviderName", snapshot.Values.Keys);
+        Assert.Single(snapshot.Values);
+    }
+
+    [Fact]
+    public async Task ReadAsync_ConnectionStringVariableWithDoubleUnderscore_BecomesNestedKey()
+    {
+        var source = Source(null, ("SQLCONNSTR_Sub__Name", "Server=db"));
+
+        var snapshot = await source.ReadAsync();
+
+        Assert.Equal("Server=db", snapshot.Values["ConnectionStrings:Sub:Name"]);
+        Assert.Equal("System.Data.SqlClient", snapshot.Values["ConnectionStrings:Sub:Name_ProviderName"]);
+    }
+
+    [Fact]
+    public async Task ReadAsync_ConnectionStringWithUserPrefix_NotMapped()
+    {
+        var source = Source("MYAPP_", ("SQLCONNSTR_Default", "Server=db"), ("MYAPP_Foo", "1"));
+
+        var snapshot = await source.ReadAsync();
+
+        // MEC matches the user prefix against the mapped "ConnectionStrings:" key, so the variable is dropped.
+        Assert.Single(snapshot.Values);
+        Assert.Equal("1", snapshot.Values["Foo"]);
+    }
+
+    [Fact]
+    public async Task ReadAsync_ConnectionStringWithMatchingMappedPrefix_StripsMappedPrefix()
+    {
+        var source = Source("ConnectionStrings__", ("SQLCONNSTR_Default", "Server=db"));
+
+        var snapshot = await source.ReadAsync();
+
+        // The user prefix is stripped from the mapped key, as MEC does: "ConnectionStrings:Default" -> "Default".
+        Assert.Equal("Server=db", snapshot.Values["Default"]);
+        Assert.Equal("System.Data.SqlClient", snapshot.Values["Default_ProviderName"]);
+        Assert.Equal(2, snapshot.Values.Count);
+    }
+
+    [Fact]
+    public async Task ReadAsync_ConnectionStringAndPlainVariable_BothPresent()
+    {
+        var source = Source(null, ("SQLCONNSTR_Default", "Server=db"), ("MYAPP_Foo", "1"));
+
+        var snapshot = await source.ReadAsync();
+
+        Assert.Equal("Server=db", snapshot.Values["ConnectionStrings:Default"]);
+        Assert.Equal("1", snapshot.Values["MYAPP_Foo"]);
+        Assert.DoesNotContain("SQLCONNSTR_Default", snapshot.Values.Keys);
+    }
+
     private static EnvironmentConfigSource Source(string? prefix, params (string Name, string? Value)[] variables)
     {
         var table = new Hashtable();
